@@ -1,0 +1,22 @@
+[Unit]
+Description=pasarguard-max-user - Lightweight concurrent-IP limiter for PasarGuard
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/pasarguard-max-user
+Environment=PYTHONPATH=/opt/pasarguard-max-user/src
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/usr/bin/python3 -m pg_max_user.cli --config /etc/pasarguard-max-user/config.json run
+Restart=on-failure
+RestartSec=5
+Nice=10
+CPUQuota=15%
+MemoryMax=128M
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=pasarguard-max-user
+
+[Install]
+WantedBy=multi-user.target

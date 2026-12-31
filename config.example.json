@@ -1,0 +1,52 @@
+{
+  "panel": {
+    "url": "https://127.0.0.1:8000",
+    "auth_type": "password",
+    "username": "admin",
+    "password": "CHANGE_ME",
+    "api_key": "",
+    "verify_ssl": false,
+    "timeout_seconds": 8.0
+  },
+  "dorna_sync": {
+    "enabled": false,
+    "panel": {
+      "url": "https://127.0.0.1:8443",
+      "auth_type": "password",
+      "username": "admin",
+      "password": "CHANGE_ME",
+      "api_key": "",
+      "verify_ssl": false,
+      "timeout_seconds": 8.0
+    },
+    "sync_interval_seconds": 30,
+    "combine_dorna_vpn_ips": false
+  },
+  "enforcement": {
+    "default_max_ips": 0,
+    "poll_interval_seconds": 10,
+    "user_sync_interval_seconds": 30,
+    "online_recency_seconds": 120,
+    "ip_active_window_seconds": 25,
+    "violation_threshold": 2,
+    "cooldown_seconds": 20,
+    "max_concurrency": 4,
+    "dry_run": false,
+    "ignored_ips": [
+      "127.0.0.1",
+      "::1"
+    ],
+    "exempt_users": [],
+    "user_limits": {},
+    "group_limits": {}
+  },
+  "telegram": {
+    "enabled": false,
+    "bot_token": "",
+    "chat_id": ""
+  },
+  "state": {
+    "db_path": "/var/lib/pasarguard-max-user/state.db",
+    "log_level": "INFO"
+  }
+}
