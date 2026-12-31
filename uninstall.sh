@@ -17,6 +17,9 @@ if [[ "${EUID}" -ne 0 ]]; then
 fi
 
 say "Stopping and disabling ${SERVICE_NAME}..."
+if [[ -x "$BIN_WRAPPER" ]]; then
+  "$BIN_WRAPPER" unpatch-ui 2>/dev/null || true
+fi
 systemctl disable --now "$SERVICE_NAME" 2>/dev/null || true
 rm -f "$UNIT_FILE" "$BIN_WRAPPER"
 rm -rf "$INSTALL_DIR"

@@ -6,6 +6,7 @@ import asyncio
 import ipaddress
 import logging
 import os
+import re
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -14,10 +15,27 @@ from typing import Any
 from .api_client import PanelAPIError, PasarGuardClient, send_telegram_alert
 from .config import AppConfig, DEFAULT_CONFIG_PATH, load_config
 from .state import StateStore
+from .ui_patcher import ensure_ui_patched
 
 logger = logging.getLogger("pg_max_user.enforcer")
 
 IPNetwork = ipaddress.IPv4Network | ipaddress.IPv6Network
+_NOTE_TAG_RE = re.compile(r"(?:^|\s)\[max_ip:(\d+)\](?=\s|$)", re.IGNORECASE)
+_NOTE_KV_RE = re.compile(r"(?:^|[\s\[])max(?:_ip)?=(\d+)(?=$|[\s\]])", re.IGNORECASE)
+
+
+def parse_note_max_ips(note: str | None) -> int | None:
+    """Extract optional per-user max IP limit from user note ([max_ip:N], max_ip=N, max=N)."""
+    if not note:
+        return None
+    text = str(note)
+    m = _NOTE_TAG_RE.search(text)
+    if m:
+        return max(0, int(m.group(1)))
+    m2 = _NOTE_KV_RE.search(text)
+    if m2:
+        return max(0, int(m2.group(1)))
+    return None
 
 
 def parse_ignored_networks(entries: list[str]) -> list[IPNetwork]:
@@ -96,16 +114,18 @@ def resolve_effective_limit(
     config: AppConfig,
     db_rules: dict[str, dict[str, Any]],
     dorna_limits: dict[str, tuple[int, int]],
+    note: str | None = None,
 ) -> int:
     """Resolve effective max concurrent IPs for a user.
 
     Precedence:
     1. Exempt in SQLite user_rules or config.enforcement.exempt_users -> 0 (unlimited)
     2. Explicit max_ips in SQLite user_rules (including 0 = unlimited)
-    3. Explicit config.enforcement.user_limits[username] (including 0 = unlimited)
-    4. Dorna Panel linked max_connections (if > 0)
-    5. Highest positive value in config.enforcement.group_limits for user's groups
-    6. config.enforcement.default_max_ips
+    3. Explicit tag in user note ([max_ip:N], max_ip=N, max=N; including 0 = unlimited)
+    4. Explicit config.enforcement.user_limits[username] (including 0 = unlimited)
+    5. Dorna Panel linked max_connections (if > 0)
+    6. Highest positive value in config.enforcement.group_limits for user's groups
+    7. config.enforcement.default_max_ips
     """
     rule = db_rules.get(username)
     if rule and rule.get("exempt"):
@@ -115,6 +135,10 @@ def resolve_effective_limit(
 
     if rule is not None and rule.get("max_ips") is not None:
         return max(0, int(rule["max_ips"]))
+
+    note_limit = parse_note_max_ips(note)
+    if note_limit is not None:
+        return note_limit
 
     if username in config.enforcement.user_limits:
         return max(0, int(config.enforcement.user_limits[username]))
@@ -156,6 +180,7 @@ class MaxUserEnforcer:
         self._last_user_sync: float = 0.0
         self._dorna_limits: dict[str, tuple[int, int]] = {}
         self._last_dorna_sync: float = 0.0
+        self._last_ui_check: float = 0.0
         self._config_mtime: float = self._read_config_mtime()
 
     def _read_config_mtime(self) -> float:
@@ -385,6 +410,12 @@ class MaxUserEnforcer:
         restored = await self._restore_due_cooldowns(ts)
         await self._refresh_caches(ts)
 
+        ui_cfg = self.config.ui_patch
+        if ui_cfg.enabled and ui_cfg.auto_repatch:
+            if (ts - self._last_ui_check) >= ui_cfg.check_interval_seconds:
+                self._last_ui_check = ts
+                await asyncio.to_thread(ensure_ui_patched, ui_cfg)
+
         db_rules = self.state.get_user_rules()
         active_cooldowns = {row["username"] for row in self.state.get_all_cooldowns()}
 
@@ -400,6 +431,7 @@ class MaxUserEnforcer:
                 self.config,
                 db_rules,
                 self._dorna_limits,
+                note=u.get("note"),
             )
             if limit <= 0:
                 self._strikes.pop(username, None)

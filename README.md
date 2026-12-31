@@ -7,6 +7,7 @@ A lightweight standalone daemon (zero pip dependencies, pure Python 3.9+ stdlib)
 ## ویژگی‌ها / Features
 
 - **بدون دستکاری پنل اصلی:** فقط از API رسمی پاسارگاد (`/api/node/online_stats/{id}/ip` و `PUT /api/user/{username}`) استفاده می‌کند.
+- **فیلد اختصاصی کنار `HWID Limit` داخل فرم کاربران پاسارگاد اصلی (`v1.1.0`):** با دستور `pg-max-user patch-ui` فیلد **«حداکثر اتصال همزمان (IP)»** دقیقاً زیر `HWID Limit` اضافه می‌شود (خالی یا `0` = نامحدود و بدون محدودیت). مقدار به‌صورت تگ مخفی `[max_ip:N]` در `note` ذخیره می‌شود تا دیتابیس و بک‌اند رسمی پاسارگاد ۱۰۰٪ دست‌نخورده بماند و بعد از آپدیت رسمی پاسارگاد هم خودکار دوباره اعمال شود.
 - **مصرف منابع ناچیز:** فقط کاربران آنلاین اخیر را با همزمانی محدود (`max_concurrency=4`) چک می‌کند. محدودیت سخت‌افزاری سرویس: `Nice=10`، `CPUQuota=15%`، `MemoryMax=128M`.
 - **بدون وابستگی خارجی:** فقط با کتابخانه استاندارد Python 3.9+ اجرا می‌شود (بدون `pip` / `venv`).
 - **امن در برابر خطا و ری‌استارت:** وضعیت کاربران در cooldown داخل SQLite (WAL) ذخیره می‌شود و موقع آزادسازی، ابتدا وضعیت فعلی کاربر چک می‌شود تا کاربران `expired` یا `limited` هرگز دوباره فعال نشوند.
@@ -59,16 +60,19 @@ pg-max-user dry-run on                # حالت آزمایشی (فقط لاگ �
 pg-max-user rules                     # مشاهده قوانین فعلی
 pg-max-user logs --limit 50           # مشاهده لاگ تخلف‌ها
 pg-max-user test-auth                 # تست اتصال به پنل اصلی و درنا
+pg-max-user patch-ui                  # افزودن فیلد حداکثر اتصال همزمان زیر HWID Limit
+pg-max-user unpatch-ui                # حذف فیلد و بازگردانی کامل داشبورد اصلی
 ```
 
 ## ترتیب اولویت محدودیت‌ها / Limit Precedence
 
 1. معافیت کاربر (`exempt` در دیتابیس یا `exempt_users` در کانفیگ) ← نامحدود (`0`)
 2. محدودیت اختصاصی در دیتابیس (`pg-max-user set-limit`)
-3. محدودیت اختصاصی در `config.json` (`enforcement.user_limits`)
-4. محدودیت `max_connections` سینک‌شده از **Dorna Panel** (در صورت فعال بودن `dorna_sync`)
-5. بالاترین محدودیت مثبت بین گروه‌های کاربر (`enforcement.group_limits`)
-6. محدودیت پیش‌فرض سراسری (`enforcement.default_max_ips`)
+3. محدودیت ثبت‌شده در فیلد فرم یوزرها / `note` (`[max_ip:N]`، `max_ip=N`، `max=N`؛ `0` = نامحدود)
+4. محدودیت اختصاصی در `config.json` (`enforcement.user_limits`)
+5. محدودیت `max_connections` سینک‌شده از **Dorna Panel** (در صورت فعال بودن `dorna_sync`)
+6. بالاترین محدودیت مثبت بین گروه‌های کاربر (`enforcement.group_limits`)
+7. محدودیت پیش‌فرض سراسری (`enforcement.default_max_ips`)
 
 ## نکته مهم درباره تانل ایران / Tunnel Note
 

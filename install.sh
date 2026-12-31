@@ -158,14 +158,32 @@ run_wizard() {
     dry_run="true"
   fi
 
+  local ui_patch_enabled="false"
+  local ui_container="pasarguard-main-pasarguard-1"
+  if command -v docker >/dev/null 2>&1; then
+    local detected=""
+    detected="$(docker ps --format '{{.Names}} {{.Image}}' 2>/dev/null | awk '$1 ~ /pasarguard-main/ {print $1; exit}')"
+    if [[ -z "$detected" ]]; then
+      detected="$(docker ps --format '{{.Names}} {{.Image}}' 2>/dev/null | awk '$2 ~ /pasarguard\/panel/ {print $1; exit}')"
+    fi
+    if [[ -n "$detected" ]]; then
+      ui_container="$detected"
+      if prompt_yn "Add native 'Max Connections (IP)' field inside ${ui_container} Users modal (no backend/DB change)?" "y"; then
+        ui_patch_enabled="true"
+        ui_container="$(prompt_default "Official PasarGuard container name" "$ui_container")"
+      fi
+    fi
+  fi
+
   CFG_FILE="$CONFIG_FILE" \
   MAIN_URL="$main_url" MAIN_AUTH="$main_auth" MAIN_USER="$main_user" MAIN_PASS="$main_pass" MAIN_KEY="$main_key" \
   DORNA_ENABLED="$dorna_enabled" DORNA_URL="$dorna_url" DORNA_AUTH="$dorna_auth" DORNA_USER="$dorna_user" DORNA_PASS="$dorna_pass" DORNA_KEY="$dorna_key" COMBINE_VPN="$combine_vpn" \
   DEFAULT_LIMIT="$default_limit" POLL_SEC="$poll_sec" COOLDOWN_SEC="$cooldown_sec" IGNORED_RAW="$ignored_raw" DRY_RUN="$dry_run" \
+  UI_PATCH_ENABLED="$ui_patch_enabled" UI_CONTAINER="$ui_container" \
   PYTHONPATH="${INSTALL_DIR}/src" python3 - <<'PY'
 import os
 from pg_max_user.config import (
-    AppConfig, DornaSyncConfig, EnforcementConfig, PanelConfig, StateConfig, TelegramConfig, save_config
+    AppConfig, DornaSyncConfig, EnforcementConfig, PanelConfig, StateConfig, TelegramConfig, UIPatchConfig, save_config
 )
 
 ignored = ["127.0.0.1", "::1"]
@@ -204,6 +222,11 @@ cfg = AppConfig(
     ),
     telegram=TelegramConfig(enabled=False),
     state=StateConfig(db_path="/var/lib/pasarguard-max-user/state.db", log_level="INFO"),
+    ui_patch=UIPatchConfig(
+        enabled=os.environ["UI_PATCH_ENABLED"] == "true",
+        container_name=os.environ["UI_CONTAINER"],
+        auto_repatch=True,
+    ),
 )
 save_config(cfg, os.environ["CFG_FILE"])
 PY
@@ -229,6 +252,12 @@ fi
 
 systemctl daemon-reload
 systemctl enable --now "$SERVICE_NAME"
+if [[ -f "$CONFIG_FILE" ]]; then
+  if python3 -c "import json; d=json.load(open('${CONFIG_FILE}')); raise SystemExit(0 if d.get('ui_patch',{}).get('enabled') else 1)" 2>/dev/null; then
+    say "Applying UI patch to Official PasarGuard dashboard..."
+    "$BIN_WRAPPER" patch-ui || warn "UI patch failed; you can retry with: pg-max-user patch-ui"
+  fi
+fi
 say "Installed and started ${SERVICE_NAME}!"
 systemctl --no-pager --lines=5 status "$SERVICE_NAME" || true
 say "Manage anytime with: pg-max-user"

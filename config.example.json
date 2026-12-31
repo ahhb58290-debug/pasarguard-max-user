@@ -48,5 +48,12 @@
   "state": {
     "db_path": "/var/lib/pasarguard-max-user/state.db",
     "log_level": "INFO"
+  },
+  "ui_patch": {
+    "enabled": false,
+    "container_name": "pasarguard-main-pasarguard-1",
+    "dashboard_dir": "/code/dashboard/build",
+    "auto_repatch": true,
+    "check_interval_seconds": 60
   }
 }

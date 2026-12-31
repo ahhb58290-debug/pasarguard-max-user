@@ -30,9 +30,11 @@ from pg_max_user.enforcer import (
     is_ip_ignored,
     is_recently_online,
     parse_ignored_networks,
+    parse_note_max_ips,
     resolve_effective_limit,
 )
 from pg_max_user.state import StateStore
+from pg_max_user.ui_patcher import patch_html_content, patch_sw_content, unpatch_html_content
 
 
 def _iso_ago(now_ts: float, seconds_ago: float) -> str:
@@ -140,6 +142,22 @@ class ConfigAndFilterTests(unittest.TestCase):
         self.assertEqual(resolve_effective_limit("dorna_u", [10], cfg, db_rules, dorna), 1)
         self.assertEqual(resolve_effective_limit("grp_u", [10, 20], cfg, db_rules, dorna), 5)
         self.assertEqual(resolve_effective_limit("plain_u", [99], cfg, db_rules, dorna), 3)
+        self.assertEqual(resolve_effective_limit("plain_u", [99], cfg, db_rules, dorna, note="vip [max_ip:2]"), 2)
+        self.assertEqual(resolve_effective_limit("plain_u", [99], cfg, db_rules, dorna, note="[max_ip:0]"), 0)
+        # DB rule still overrides note; note overrides config.user_limits
+        self.assertEqual(resolve_effective_limit("alice", [10], cfg, db_rules, dorna, note="[max_ip:9]"), 2)
+        self.assertEqual(resolve_effective_limit("zero_cfg", [10], cfg, db_rules, dorna, note="max=4"), 4)
+
+    def test_parse_note_max_ips(self):
+        self.assertEqual(parse_note_max_ips("[max_ip:2]"), 2)
+        self.assertEqual(parse_note_max_ips("customer note [max_ip:5]"), 5)
+        self.assertEqual(parse_note_max_ips("MAX=3 vip"), 3)
+        self.assertEqual(parse_note_max_ips("hello max_ip=1"), 1)
+        self.assertEqual(parse_note_max_ips("[max_ip:0]"), 0)
+        self.assertIsNone(parse_note_max_ips("imax=5"))
+        self.assertIsNone(parse_note_max_ips("regular note without limit"))
+        self.assertIsNone(parse_note_max_ips(""))
+        self.assertIsNone(parse_note_max_ips(None))
 
 
 class EnforcerFlowTests(unittest.TestCase):
@@ -274,6 +292,70 @@ class EnforcerFlowTests(unittest.TestCase):
         self.assertEqual(ev["ip_count"], 2)
         self.assertEqual(ev["limit_value"], 1)
         self.assertEqual(sorted(ev["ips"]), ["5.1.1.1", "5.2.2.2"])
+
+    def test_enforcer_uses_note_limit(self):
+        now_ts = 1_700_000_000.0
+        cfg = AppConfig(
+            enforcement=EnforcementConfig(default_max_ips=0, violation_threshold=1, cooldown_seconds=20),
+            state=StateConfig(db_path=str(self.db_path)),
+        )
+        save_config(cfg, self.cfg_path)
+        users = [
+            {
+                "id": 21,
+                "username": "note_limited",
+                "status": "active",
+                "online_at": _iso_ago(now_ts, 5),
+                "group_ids": [],
+                "note": "VIP customer [max_ip:2]",
+            },
+            {
+                "id": 22,
+                "username": "note_zero",
+                "status": "active",
+                "online_at": _iso_ago(now_ts, 5),
+                "group_ids": [],
+                "note": "[max_ip:0]",
+            },
+        ]
+        ips = {
+            21: {"1.1.1.1": int(now_ts), "2.2.2.2": int(now_ts), "3.3.3.3": int(now_ts)},
+            22: {"1.1.1.1": int(now_ts), "2.2.2.2": int(now_ts), "3.3.3.3": int(now_ts)},
+        }
+        client = FakeClient(users=users, ip_map=ips)
+        enforcer = MaxUserEnforcer(cfg, self.state, client, config_path=self.cfg_path)
+        res = asyncio.run(enforcer.run_once(now_ts=now_ts))
+        self.assertEqual(res["checked_users"], 1)
+        self.assertEqual(res["kicked_last_cycle"], 1)
+        self.assertEqual(client.status_calls, [("note_limited", "disabled")])
+
+
+class UIPatcherUnitTests(unittest.TestCase):
+    def test_patch_unpatch_html_idempotent_and_sw_revision(self):
+        import hashlib
+
+        html = "<!doctype html><html><head><title>PasarGuard</title></head><body></body></html>"
+        p1 = patch_html_content(html, version="1.0.0")
+        self.assertIn('/statics/pg-max-user-ui.js?v=1.0.0', p1)
+        self.assertEqual(p1.count("<!-- pg-max-user-ui -->"), 1)
+
+        # Upgrading version replaces previous block idempotently
+        p2 = patch_html_content(p1, version="1.1.0")
+        self.assertIn('/statics/pg-max-user-ui.js?v=1.1.0', p2)
+        self.assertNotIn("v=1.0.0", p2)
+        self.assertEqual(p2.count("<!-- pg-max-user-ui -->"), 1)
+
+        # Unpatch removes marker cleanly
+        restored = unpatch_html_content(p2)
+        self.assertNotIn("pg-max-user-ui", restored)
+        self.assertIn("</head>", restored)
+
+        # SW revision updated to exact MD5
+        sw = 's.precacheAndRoute([{url:"index.html",revision:"0123456789abcdef0123456789abcdef"},{url:"a.js",revision:null}])'
+        expected_md5 = hashlib.md5(p2.encode("utf-8")).hexdigest()
+        sw_patched = patch_sw_content(sw, p2.encode("utf-8"))
+        self.assertIn(f'{{url:"index.html",revision:"{expected_md5}"}}', sw_patched)
+        self.assertIn('{url:"a.js",revision:null}', sw_patched)
 
 
 class ApiClientUnitTests(unittest.TestCase):

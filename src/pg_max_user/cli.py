@@ -20,9 +20,11 @@ from .enforcer import (
     MaxUserEnforcer,
     filter_active_ips,
     parse_ignored_networks,
+    parse_note_max_ips,
     resolve_effective_limit,
 )
 from .state import StateStore
+from .ui_patcher import is_container_patched, patch_container, unpatch_container
 
 INSTALL_DIR = Path("/opt/pasarguard-max-user")
 SERVICE_NAME = "pasarguard-max-user"
@@ -99,6 +101,19 @@ def _cmd_status(config_path: Path) -> int:
     print(f"Dry Run:           {'ON' if cfg.enforcement.dry_run else 'OFF'}")
     print(f"Ignored IPs:       {', '.join(cfg.enforcement.ignored_ips) or '-'}")
     print(f"DB Rules:          {len(rules)} custom user rules")
+    if cfg.ui_patch.enabled:
+        try:
+            patched = is_container_patched(
+                cfg.ui_patch.container_name,
+                version=__version__,
+                dashboard_dir=cfg.ui_patch.dashboard_dir,
+            )
+            ui_state = "PATCHED" if patched else "PENDING"
+        except Exception:
+            ui_state = "UNKNOWN"
+        print(f"UI Patch:          ON ({cfg.ui_patch.container_name}, {ui_state})")
+    else:
+        print("UI Patch:          OFF")
     if st:
         print(f"Last Cycle:        {_fmt_ts(st.get('last_cycle_at'))} ({st.get('cycle_ms', '-')} ms)")
         print(f"Active / Checked:  {st.get('active_users', 0)} active / {st.get('checked_users', 0)} checked")
@@ -141,7 +156,9 @@ def _cmd_check(config_path: Path, username: str) -> int:
         cfg,
         db_rules,
         dorna_limits,
+        note=user.get("note"),
     )
+    note_lim = parse_note_max_ips(user.get("note"))
     raw_ips = main_client.get_user_online_ips(int(user["id"]))
     if (
         cfg.dorna_sync.enabled
@@ -167,6 +184,7 @@ def _cmd_check(config_path: Path, username: str) -> int:
 
     print(f"User:           {username} (id={user.get('id')}, status={user.get('status')})")
     print(f"Online At:      {user.get('online_at') or '-'}")
+    print(f"Note Max IP:    {note_lim if note_lim is not None else '-'}")
     print(f"Effective Lim:  {limit} (0 = unlimited)")
     print(f"Raw IPs:        {len(raw_ips)}")
     print(f"Active IPs:     {len(active_ips)}")
@@ -306,6 +324,22 @@ def _cmd_test_auth(config_path: Path) -> int:
     return 0 if ok else 1
 
 
+def _cmd_patch_ui(config_path: Path, container: str | None) -> int:
+    cfg = load_config(config_path)
+    target = (container or cfg.ui_patch.container_name).strip()
+    res = patch_container(target, dashboard_dir=cfg.ui_patch.dashboard_dir, version=__version__)
+    print(f"[OK] Patched {res['container']} (v{res['version']}): {', '.join(res['files'])}")
+    return 0
+
+
+def _cmd_unpatch_ui(config_path: Path, container: str | None) -> int:
+    cfg = load_config(config_path)
+    target = (container or cfg.ui_patch.container_name).strip()
+    res = unpatch_container(target, dashboard_dir=cfg.ui_patch.dashboard_dir)
+    print(f"[OK] Unpatched {res['container']}: {', '.join(res['restored']) or 'nothing to restore'}")
+    return 0
+
+
 def _run_script(name: str) -> int:
     script = INSTALL_DIR / name
     if not script.is_file():
@@ -329,9 +363,11 @@ def _interactive_menu(config_path: Path) -> int:
         print("10) Test panel connection / تست اتصال پنل")
         print("11) Update / آپدیت")
         print("12) Restart service / ری‌استارت سرویس")
+        print("13) Patch PasarGuard UI (add field) / افزودن فیلد به پنل اصلی")
+        print("14) Unpatch PasarGuard UI (remove field) / حذف فیلد از پنل اصلی")
         print("0) Exit / خروج")
         try:
-            choice = input("Select [0-12]: ").strip()
+            choice = input("Select [0-14]: ").strip()
         except (EOFError, KeyboardInterrupt):
             print()
             return 0
@@ -379,6 +415,10 @@ def _interactive_menu(config_path: Path) -> int:
                     subprocess.call(["systemctl", "--no-pager", "status", SERVICE_NAME])
                 else:
                     print("systemctl is only available on Linux.")
+            elif choice == "13":
+                _cmd_patch_ui(config_path, None)
+            elif choice == "14":
+                _cmd_unpatch_ui(config_path, None)
             elif choice == "0":
                 return 0
             else:
@@ -430,6 +470,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_logs.add_argument("--limit", type=int, default=30)
 
     sub.add_parser("test-auth", help="Verify API connectivity and credentials")
+
+    p_patch = sub.add_parser("patch-ui", help="Inject Max Connections (IP) field into Official PasarGuard UI")
+    p_patch.add_argument("--container", default=None, help="Docker container name override")
+
+    p_unpatch = sub.add_parser("unpatch-ui", help="Restore Official PasarGuard UI and remove injected field")
+    p_unpatch.add_argument("--container", default=None, help="Docker container name override")
+
     sub.add_parser("update", help="Update installation from GitHub")
     sub.add_parser("uninstall", help="Uninstall pasarguard-max-user")
     return parser
@@ -464,6 +511,10 @@ def main(argv: list[str] | None = None) -> int:
         return _cmd_logs(cfg_path, args.limit)
     if args.command == "test-auth":
         return _cmd_test_auth(cfg_path)
+    if args.command == "patch-ui":
+        return _cmd_patch_ui(cfg_path, args.container)
+    if args.command == "unpatch-ui":
+        return _cmd_unpatch_ui(cfg_path, args.container)
     if args.command == "update":
         return _run_script("update.sh")
     if args.command == "uninstall":

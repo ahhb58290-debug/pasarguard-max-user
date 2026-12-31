@@ -59,5 +59,11 @@ fi
 
 systemctl daemon-reload
 systemctl restart "$SERVICE_NAME"
+if [[ -f /etc/pasarguard-max-user/config.json ]]; then
+  if python3 -c "import json; d=json.load(open('/etc/pasarguard-max-user/config.json')); raise SystemExit(0 if d.get('ui_patch',{}).get('enabled') else 1)" 2>/dev/null; then
+    say "Re-applying UI patch to Official PasarGuard dashboard..."
+    "$BIN_WRAPPER" patch-ui || true
+  fi
+fi
 say "Updated: ${OLD_VER} -> ${NEW_VER}"
 systemctl --no-pager --lines=5 status "$SERVICE_NAME" || true

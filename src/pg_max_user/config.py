@@ -110,12 +110,29 @@ class StateConfig:
 
 
 @dataclass
+class UIPatchConfig:
+    enabled: bool = False
+    container_name: str = "pasarguard-main-pasarguard-1"
+    dashboard_dir: str = "/code/dashboard/build"
+    auto_repatch: bool = True
+    check_interval_seconds: int = 60
+
+    def __post_init__(self) -> None:
+        self.enabled = bool(self.enabled)
+        self.container_name = str(self.container_name or "pasarguard-main-pasarguard-1").strip()
+        self.dashboard_dir = str(self.dashboard_dir or "/code/dashboard/build").strip().rstrip("/")
+        self.auto_repatch = bool(self.auto_repatch)
+        self.check_interval_seconds = max(15, _to_int(self.check_interval_seconds, 60))
+
+
+@dataclass
 class AppConfig:
     panel: PanelConfig = field(default_factory=PanelConfig)
     dorna_sync: DornaSyncConfig = field(default_factory=DornaSyncConfig)
     enforcement: EnforcementConfig = field(default_factory=EnforcementConfig)
     telegram: TelegramConfig = field(default_factory=TelegramConfig)
     state: StateConfig = field(default_factory=StateConfig)
+    ui_patch: UIPatchConfig = field(default_factory=UIPatchConfig)
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -217,12 +234,21 @@ def config_from_dict(raw: dict[str, Any]) -> AppConfig:
     st_raw = raw.get("state") if isinstance(raw.get("state"), dict) else {}
     state = StateConfig(**_dict_subset(st_raw, ("db_path", "log_level")))
 
+    ui_raw = raw.get("ui_patch") if isinstance(raw.get("ui_patch"), dict) else {}
+    ui_patch = UIPatchConfig(
+        **_dict_subset(
+            ui_raw,
+            ("enabled", "container_name", "dashboard_dir", "auto_repatch", "check_interval_seconds"),
+        )
+    )
+
     return AppConfig(
         panel=panel,
         dorna_sync=dorna_sync,
         enforcement=enforcement,
         telegram=telegram,
         state=state,
+        ui_patch=ui_patch,
     )
 
 
